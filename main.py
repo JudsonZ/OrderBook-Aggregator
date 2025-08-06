@@ -1,13 +1,27 @@
+#!/usr/bin/env python3
+
+#Author: Zachary Thompson
+#Date: 7/19/2025
+#Description: This script is a command line tool that allows the user to aggregate the 
+# order books of Kraken, Gemini, and Coinbase. It then outputs bid and ask for defined 
+# quantity of BTC. Note single time price lookup, not live order book. ***
+#Usage: python main.py --quantity <desired quantity of BTC>  (default is 10 BTC)
+
+
 import requests
 from abc import ABC, abstractmethod
 import argparse
 
 def main():
 
-    print("Script started!")
+    
     #get command line arguments
     args = get_command_line_args()
-    
+
+    if args.banner:
+        print_banner()
+        return 
+
     quantity = args.quantity
 
     print(f"Analyzing {quantity} BTC:")
@@ -15,21 +29,30 @@ def main():
     #init order sources 
     coinbase = CoinbaseOrderBook()
     gemini = GeminiOrderBook()
+    kraken = KrakenOrderBook()
 
 
     #fetch order books
     coinbase_data = coinbase.fetch("https://api.exchange.coinbase.com/products/BTC-USD/book?level=2")
     gemini_data = gemini.fetch("https://api.gemini.com/v1/book/BTCUSD")
+    kraken_data = kraken.fetch("https://api.kraken.com/0/public/Depth?pair=XBTUSD")
 
     #parse order books 
-    coinbase.parse(coinbase_data)
-    gemini.parse(gemini_data)
-
+    if coinbase.parse(coinbase_data) == False:
+        print("Coinbase order book parsing failed")
+        return
+    if gemini.parse(gemini_data) == False:
+        print("Gemini order book parsing failed")
+        return
+    if kraken.parse(kraken_data) == False:
+        print("Kraken order book parsing failed")
+        return
 
     #merge order books
     general_order_book = GeneralOrderBook()
     general_order_book.add_order_book_source(coinbase)
     general_order_book.add_order_book_source(gemini)
+    general_order_book.add_order_book_source(kraken)
     general_order_book.merge_order_books()
 
     #calculate cost to buy all desired quantity of BTC
@@ -43,10 +66,15 @@ def main():
     #calculate spread
     spread = cost_to_buy - sale_revenue
     print(f"Spread for {quantity} BTC: ${spread}")
+
+   
+
+
     
 def get_command_line_args():
     parser = argparse.ArgumentParser(description="XBTC Order Book Aggregator CLI")
     parser.add_argument("--quantity", type=float, default=10.0, help="The quantity of BTC to buy or sell")
+    parser.add_argument("--banner", action="store_true", help="Display ASCII banner")
     return parser.parse_args()
 
 
@@ -178,8 +206,11 @@ class CoinbaseOrderBook(OrderBookSource):
         self.timestamp = raw_data.get('time')
         self.exchange = 'coinbase'
         
-        print("***coinbase order book parsing successful***")
-        return True
+        if len(self.bids) and len(self.asks) != 0:
+            return True
+        else:
+            return False
+        
 
 
 class GeminiOrderBook(OrderBookSource):
@@ -212,8 +243,82 @@ class GeminiOrderBook(OrderBookSource):
        self.timestamp = raw_data.get('time')
        self.exchange = 'gemini'
        
-       print("***gemini order book parsing successful***")
-       return True
+       if len(self.bids) and len(self.asks) != 0:
+            return True
+       else:
+            return False
+
+
+class KrakenOrderBook(OrderBookSource):
+    def parse(self, raw_data):
+        
+        if raw_data.get('error'):
+            print(f"Kraken API error: {raw_data['error']}")
+            return False
+            
+        # kraken format XXBTZUSD     
+        pair_data = next(iter(raw_data['result'].values()))
+        
+        bids_list = []
+        for bid in pair_data['bids']:
+            price_string = bid[0]  
+            size_string = bid[1]
+            
+            price_float = float(price_string)
+            size_float = float(size_string)
+            
+            processed_bid = [price_float, size_float]
+            bids_list.append(processed_bid)
+        
+        asks_list = []
+        for ask in pair_data['asks']:
+            price_string = ask[0]  
+            size_string = ask[1]
+            
+            price_float = float(price_string)
+            size_float = float(size_string)
+            
+            processed_ask = [price_float, size_float]
+            asks_list.append(processed_ask)
+        
+        self.bids = bids_list
+        self.asks = asks_list
+        self.timestamp = None  
+        self.exchange = 'kraken'
+        
+        if len(self.bids) and len(self.asks) != 0:
+            return True
+        else:
+            return False
+
+
+def print_banner():
+    print("""
+                ⠀⠀⠀  ⠀⠀⠀⠀⠀⣀⣤⣴⣶⣾⣿⣿⣿⣿⣷⣶⣦⣤⣀⠀⠀⠀⠀⠀⠀⠀⠀
+                ⠀  ⠀⠀⠀⠀⣠⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣄⠀⠀⠀⠀⠀
+                ⠀  ⠀⠀⣠⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄⠀⠀⠀
+                  ⠀⠀⣴⣿⣿⣿⣿⣿⣿⣿⠟⠿⠿⡿⠀⢰⣿⠁⢈⣿⣿⣿⣿⣿⣿⣿⣿⣦⠀⠀
+                  ⠀⣼⣿⣿⣿⣿⣿⣿⣿⣿⣤⣄⠀⠀⠀⠈⠉⠀⠸⠿⣿⣿⣿⣿⣿⣿⣿⣿⣧⠀
+                  ⢰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡏⠀⠀⢠⣶⣶⣤⡀⠀⠈⢻⣿⣿⣿⣿⣿⣿⣿⡆
+                  ⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠃⠀⠀⠼⣿⣿⡿⠃⠀⠀⢸⣿⣿⣿⣿⣿⣿⣿⣷
+                  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟⠀⠀⢀⣀⣀⠀⠀⠀⠀⢴⣿⣿⣿⣿⣿⣿⣿⣿⣿
+                  ⢿⣿⣿⣿⣿⣿⣿⣿⢿⣿⠁⠀⠀⣼⣿⣿⣿⣦⠀⠀⠈⢻⣿⣿⣿⣿⣿⣿⣿⡿
+                  ⠸⣿⣿⣿⣿⣿⣿⣏⠀⠀⠀⠀⠀⠛⠛⠿⠟⠋⠀⠀⠀⣾⣿⣿⣿⣿⣿⣿⣿⠇
+                  ⠀⢻⣿⣿⣿⣿⣿⣿⣿⣿⠇⠀⣤⡄⠀⣀⣀⣀⣀⣠⣾⣿⣿⣿⣿⣿⣿⣿⡟⠀
+                  ⠀⠀⠻⣿⣿⣿⣿⣿⣿⣿⣄⣰⣿⠁⢀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠟⠀⠀
+                  ⠀⠀⠀⠙⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋⠀⠀⠀
+                  ⠀⠀⠀⠀⠀⠙⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠟⠋⠀⠀⠀⠀⠀
+                  ⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠻⠿⢿⣿⣿⣿⣿⡿⠿⠟⠛⠉⠀⠀⠀⠀⠀⠀⠀⠀
+
+            ╔══════════════════════════════════════════╗
+            ║       Bitcoin Order Book Aggregator      ║
+            ║                Version 1.0               ║
+            ║       #TODO: HIRE ZACHARY THOMPSON       ║
+            ║           (That Would be cool)           ║
+            ║     Aggregating prices across markets    ║
+            ║        Coinbase • Gemini • Kraken        ║
+            ╚══════════════════════════════════════════╝
+    """)
 
 
 
