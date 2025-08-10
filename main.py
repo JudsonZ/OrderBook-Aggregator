@@ -10,7 +10,9 @@
 
 import requests
 from abc import ABC, abstractmethod
-import argparse
+
+import argparse,bisect 
+
 
 def main():
 
@@ -21,6 +23,7 @@ def main():
     if args.banner:
         print_banner()
         return 
+    
 
     quantity = args.quantity
 
@@ -40,7 +43,7 @@ def main():
     #parse order books 
     if coinbase.parse(coinbase_data) == False:
         print("Coinbase order book parsing failed")
-        return
+        return #probably shouldnt just return if we want the other two to run, currently enforces all three to parse properly
     if gemini.parse(gemini_data) == False:
         print("Gemini order book parsing failed")
         return
@@ -84,6 +87,19 @@ class GeneralOrderBook:
         self.bids = []
         self.asks = []
 
+    def insert_bid(self, price, qty):
+        bisect.insort(self.bids,(-price,qty))
+
+    def insert_ask(self,price,qty):
+        bisect.insort(self.asks,(price,qty))
+    
+    def get_best_bid(self):
+        return -self.bids[0][0]
+    
+    def get_best_ask(self):
+        return self.asks[0]
+
+
     def add_order_book_source(self, order_book_source):
         self.order_book_sources.append(order_book_source)
 
@@ -93,13 +109,18 @@ class GeneralOrderBook:
     def merge_order_books(self):
         if len(self.order_book_sources) == 0:
             return print("No order book sources to merge")
+ 
 
         for source in self.order_book_sources:
-            self.bids.extend(source.bids)
-            self.asks.extend(source.asks)
+            for bid in source.bids:
+                self.insert_bid(bid[0],bid[1])
+            for ask in source.asks:
+                self.insert_ask(ask[0],ask[1])
+            # orginal implementation with inefficient sort self.bids.extend(source.bids)
+            #self.asks.extend(source.asks)
 
-        self.bids.sort(key=lambda x: x[0], reverse=True)
-        self.asks.sort(key=lambda x: x[0])
+        #self.bids.sort(key=lambda x: x[0], reverse=True)
+        #self.asks.sort(key=lambda x: x[0])
 
     #calculate cost to buy all desired quantity of BTC 
     def calculate_cost_to_buy(self, quantity):
@@ -133,7 +154,7 @@ class GeneralOrderBook:
                 break
                 
             available_quantity = bid[1]
-            price = bid[0]
+            price = -bid[0] #This needs to be negative because used bisect for insertion optimization 
 
             if available_quantity >= remaining_quantity:
                 total_revenue += price * remaining_quantity
@@ -291,6 +312,43 @@ class KrakenOrderBook(OrderBookSource):
         else:
             return False
 
+
+def validate_order_book_entry(entry):
+ 
+    price = 0 
+    qty = 0 
+    
+    try:
+        #if empty object 
+        if entry == None:
+            return False, None, "Error: Empty orderbook entry"
+        
+        if isinstance(entry, (list,tuple)):
+            if len(entry) < 2:
+                return False, None, "Error: list/tuple not complete"
+        
+        elif isinstance(entry,dict):
+            price = entry.get('Price') or entry.get('price')
+            qty = entry.get('Amount') or entry.get('amount') or entry.get('size')
+            if price == None or qty == None:
+                return False, None, "Dictionary missing price or qty"
+
+    except (IndexError, KeyError, TypeError) as e:
+        return False, None, "Error extracting price and quantity"
+
+
+# Test cases to handle:
+test_cases = [
+    ['100.5', '1.2'],           # Standard list format
+    {'price': '100.5', 'amount': '1.2'},  # Dictionary format  
+    ['invalid', '1.2'],         # Invalid price
+    ['100.5', '-1.2'],          # Negative quantity
+    ['100.5'],                  # Missing quantity
+    [],                         # Empty entry
+    None,                       # None entry
+    ['0', '1.2'],              # Zero price
+    ['100.5', '0'],            # Zero quantity
+]
 
 def print_banner():
     print("""
